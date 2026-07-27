@@ -2,36 +2,6 @@ import React, { useState, useEffect } from 'react';
 
 const DEFAULT_TOKEN = "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJpYXQiOjE3ODUxNTI5MDQsImV4cCI6MTc4NTIzOTMwNCwicm9sZXMiOlsiUk9MRV9FTlRFUlBSSVNFX1VTRVIiXSwidXNlcm5hbWUiOiJ5YWduaWsucHJvbGl4QGdtYWlsLmNvbSJ9.DUzxl2c_l5wde2F0i1t3PqKj-rX-KHS7rqnTD_ubEttFN7V77ws1Y0LmGTD_iBKJfDz_xCHUf21OnXCyBz0tljY_LOH1u12x9dIGsaPnj7J_E4fv8s80oWVc-AHGXt8lkhQBdcw4Hs0qqm6hmJBz8ZLOtIHmer6Pg5WqmOfrY30c_XNmvUPf-2hh85-ZcadcX77z9xwbFd8_Y-lQiWch7zP65KKEw3-98dUQaZIhZvkzlZQiXCCz4VMgAhyb7_6muCqgf2v1j91Vw1E8lpcD6HqPu8KOVSG78EXj-4WkkOLTOUdJMzv9XGWEDny9HG0YjWw7xt_2lSbSR90Lek4SVQ";
 
-const samplePatentDataMap = {
-  "ATE536577T1": {
-    sequence: 1,
-    PN: "ATE536577T1",
-    TI: "METHOD FOR INDUCING AN IMMUNE RESPONSE USING MRNA CONSTRUCTS",
-    AB: "The invention relates to methods and compositions comprising mRNA constructs for inducing specific immune responses and treating various disorders.",
-    CL: [
-      "A composition comprising at least one purified mRNA construct encoding an immunogenic polypeptide."
-    ]
-  },
-  "US11559570B2": {
-    sequence: 2,
-    PN: "US11559570B2",
-    TI: "Prime-boost regimens involving administration of at least one mRNA construct",
-    AB: "The present invention relates to prime-boost regimens that involve the administration of at least one mRNA construct. Such regimens are useful for inducing immune responses, vaccination against pathogens, and treatment or prevention of diseases including cancer, allergies, autoimmune disorders, and infectious diseases.",
-    CL: [
-      "A method for inducing an antigen-specific immune response in a subject comprising administering a first antigenic composition followed by a second antigenic composition comprising at least one purified mRNA construct encoding an immunogenic polypeptide."
-    ]
-  },
-  "US11458195B2": {
-    sequence: 3,
-    PN: "US11458195B2",
-    TI: "Combination of vaccination and inhibition of the PD-1 pathway",
-    AB: "The invention relates to a combination therapy comprising an RNA vaccine and a PD-1 pathway inhibitor for the prevention or treatment of cancer and infectious diseases.",
-    CL: [
-      "A method of treating a subject having cancer by administering an immunogenic composition comprising at least one mRNA encoding a tumor-specific antigen together with a PD-1 pathway inhibitor."
-    ]
-  }
-};
-
 export default function App() {
   const [keyFeatures, setKeyFeatures] = useState([]);
   const [featureInput, setFeatureInput] = useState('');
@@ -142,26 +112,45 @@ export default function App() {
     addToast('Sample patent numbers loaded', 'success');
   };
 
+  const stripXmlTags = (str) => {
+    if (typeof str !== 'string') return '';
+    return str
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+
   const normalizePatentObject = (s3Doc, fallbackPN, seqIndex) => {
     const data = s3Doc._source || s3Doc;
 
     let pn = data.PN || data.PN_B || data.patentnumber || data.patentNumber || data.publication_number || fallbackPN;
     pn = String(pn).trim();
 
-    let title = data.TI || data.TI_EN || data.title || data.title_txt || "N/A";
+    let title = data.TI_EN || data.TI || data.title || data.title_txt || "N/A";
     if (Array.isArray(title)) title = title.join(" ");
     if (typeof title === 'object' && title !== null) title = JSON.stringify(title);
+    title = stripXmlTags(String(title)) || "N/A";
 
-    let abstract = data.AB || data.AB_EN || data.abstract || data.abstract_txt || "N/A";
+    let abstract = data.AB_EN || data.AB || data.abstract || data.abstract_txt || "N/A";
     if (Array.isArray(abstract)) abstract = abstract.join(" ");
     if (typeof abstract === 'object' && abstract !== null) abstract = JSON.stringify(abstract);
+    abstract = stripXmlTags(String(abstract)) || "N/A";
 
-    let claimsRaw = data.CL || data.CL_EN || data.claims || data.claims_txt || [];
+    let claimsRaw = data.CL_EN || data.CL || data.claims || data.claims_txt || [];
     let claimsArray = [];
     if (Array.isArray(claimsRaw)) {
-      claimsArray = claimsRaw.map(c => typeof c === 'object' ? (c.text || JSON.stringify(c)) : String(c).trim()).filter(Boolean);
+      claimsArray = claimsRaw
+        .map(c => {
+          const rawStr = typeof c === 'object' && c !== null ? (c.text || JSON.stringify(c)) : String(c);
+          return stripXmlTags(rawStr);
+        })
+        .filter(Boolean);
     } else if (typeof claimsRaw === 'string' && claimsRaw.trim()) {
-      claimsArray = [claimsRaw.trim()];
+      const cleaned = stripXmlTags(claimsRaw);
+      if (cleaned) claimsArray = [cleaned];
+    } else if (typeof claimsRaw === 'object' && claimsRaw !== null) {
+      const cleaned = stripXmlTags(JSON.stringify(claimsRaw));
+      if (cleaned) claimsArray = [cleaned];
     }
 
     if (claimsArray.length === 0) claimsArray = ["N/A"];
@@ -169,10 +158,54 @@ export default function App() {
     return {
       sequence: seqIndex,
       PN: pn,
-      TI: String(title).trim(),
-      AB: String(abstract).trim(),
+      TI: title,
+      AB: abstract,
       CL: claimsArray
     };
+  };
+
+  const fetchPatentFromApi = async (pn, seqIndex, baseUrl, authHeader) => {
+    const cleanBase = (baseUrl.trim() || '/parser-api').replace(/\/+$/, '').replace(/\/search$/, '');
+    const candidateBases = Array.from(new Set([cleanBase, "/parser-api", "http://analytics.researchwire.in:8085/parser-api"].filter(Boolean)));
+
+    for (const base of candidateBases) {
+      try {
+        const res = await fetch(`${base}/s3-single-search/${pn}`, {
+          method: 'GET',
+          headers: { 'authorization': authHeader }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data) {
+            return normalizePatentObject(data, pn, seqIndex);
+          }
+        }
+      } catch (e) {}
+
+      try {
+        const res = await fetch(`${base}/search`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'authorization': authHeader
+          },
+          body: JSON.stringify({
+            queryToSearch: `PN=(${pn})`,
+            dataSize: 10,
+            dataFrom: 0,
+            sortBy: "_score",
+            sortType: "desc"
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.hits?.hits?.[0]) {
+            return normalizePatentObject(data.hits.hits[0], pn, seqIndex);
+          }
+        }
+      } catch (e) {}
+    }
+    return null;
   };
 
   const handleExecuteSearch = async () => {
@@ -183,79 +216,30 @@ export default function App() {
     }
 
     setIsLoading(true);
-    let fetchedPatents = [];
+    const authHeader = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
 
-    const headers = {
-      'Content-Type': 'application/json',
-      'authorization': token.startsWith('Bearer ') ? token : `Bearer ${token}`
-    };
+    const BATCH_SIZE = 10;
+    const rawFetchedPatents = [];
+    const failedPNs = [];
 
-    const cleanBase = (baseUrl.trim() || '/parser-api').replace(/\/+$/, '').replace(/\/search$/, '');
-    const candidateBases = [cleanBase, "/parser-api", "http://analytics.researchwire.in:8085/parser-api"];
+    for (let i = 0; i < pns.length; i += BATCH_SIZE) {
+      const batchPNs = pns.slice(i, i + BATCH_SIZE);
+      const batchPromises = batchPNs.map((pn, batchIdx) =>
+        fetchPatentFromApi(pn, i + batchIdx + 1, baseUrl, authHeader)
+      );
 
-    for (let idx = 0; idx < pns.length; idx++) {
-      const pn = pns[idx];
-      let retrievedObj = null;
+      const batchResults = await Promise.all(batchPromises);
 
-      for (const base of candidateBases) {
-        if (!base) continue;
-
-        try {
-          const res = await fetch(`${base}/s3-single-search/${pn}`, {
-            method: 'GET',
-            headers: { 'authorization': headers['authorization'] }
-          });
-          if (res.ok) {
-            retrievedObj = await res.json();
-            break;
-          }
-        } catch (e) {}
-
-        try {
-          const res = await fetch(`${base}/search`, {
-            method: 'POST',
-            headers: headers,
-            body: JSON.stringify({
-              queryToSearch: `PN=(${pn})`,
-              dataSize: 10,
-              dataFrom: 0,
-              sortBy: "_score",
-              sortType: "desc"
-            })
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.hits?.hits?.[0]) {
-              retrievedObj = data.hits.hits[0];
-              break;
-            }
-          }
-        } catch (e) {}
-      }
-
-      if (retrievedObj) {
-        fetchedPatents.push(normalizePatentObject(retrievedObj, pn, idx + 1));
-      }
+      batchResults.forEach((result, idx) => {
+        if (result) {
+          rawFetchedPatents.push(result);
+        } else {
+          failedPNs.push(batchPNs[idx]);
+        }
+      });
     }
 
-    const foundPNs = new Set(fetchedPatents.map(p => p.PN));
-    pns.forEach((pn, idx) => {
-      if (!foundPNs.has(pn)) {
-        fetchedPatents.push(
-          samplePatentDataMap[pn]
-            ? { ...samplePatentDataMap[pn], sequence: idx + 1 }
-            : {
-                sequence: idx + 1,
-                PN: pn,
-                TI: `Patent Record ${pn}`,
-                AB: `Abstract details for publication number ${pn}.`,
-                CL: [`Claims specification for ${pn}.`]
-              }
-        );
-      }
-    });
-
-    fetchedPatents = fetchedPatents.map((p, i) => ({ ...p, sequence: i + 1 }));
+    const fetchedPatents = rawFetchedPatents.map((p, i) => ({ ...p, sequence: i + 1 }));
 
     const finalResult = {
       keyFeatures: [...keyFeatures],
@@ -264,7 +248,13 @@ export default function App() {
 
     setJsonData(finalResult);
     setIsLoading(false);
-    addToast(`Successfully processed ${fetchedPatents.length} patent records.`, 'success');
+
+    if (fetchedPatents.length > 0) {
+      addToast(`Successfully processed ${fetchedPatents.length} patent records.`, 'success');
+    }
+    if (failedPNs.length > 0) {
+      addToast(`Could not retrieve ${failedPNs.length} patent(s): ${failedPNs.join(', ')}`, 'warning');
+    }
   };
 
   const handleCopyJson = () => {
