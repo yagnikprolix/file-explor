@@ -11,6 +11,7 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [jsonData, setJsonData] = useState({ keyFeatures: [], patents: [] });
+  const [onlyIndependentClaims, setOnlyIndependentClaims] = useState(true);
 
   useEffect(() => {
     let storedToken = localStorage.getItem('rwire_auth_token') || localStorage.getItem('token');
@@ -120,6 +121,17 @@ export default function App() {
       .trim();
   };
 
+  const isIndependentClaim = (rawStr) => {
+    const raw = String(rawStr || '');
+    if (/independent\s*=\s*["']true["']/i.test(raw)) {
+      return true;
+    }
+    if (/independent\s*=\s*["']false["']/i.test(raw) || /<claim-ref\b/i.test(raw)) {
+      return false;
+    }
+    return false;
+  };
+
   const normalizePatentObject = (s3Doc, fallbackPN, seqIndex) => {
     const data = s3Doc._source || s3Doc;
 
@@ -137,20 +149,34 @@ export default function App() {
     abstract = stripXmlTags(String(abstract)) || "N/A";
 
     let claimsRaw = data.CL_EN || data.CL || data.claims || data.claims_txt || [];
-    let claimsArray = [];
+    let parsedClaims = [];
     if (Array.isArray(claimsRaw)) {
-      claimsArray = claimsRaw
+      parsedClaims = claimsRaw
         .map(c => {
           const rawStr = typeof c === 'object' && c !== null ? (c.text || JSON.stringify(c)) : String(c);
-          return stripXmlTags(rawStr);
+          const cleaned = stripXmlTags(rawStr);
+          return { raw: rawStr, cleaned };
         })
-        .filter(Boolean);
+        .filter(item => Boolean(item.cleaned));
     } else if (typeof claimsRaw === 'string' && claimsRaw.trim()) {
       const cleaned = stripXmlTags(claimsRaw);
-      if (cleaned) claimsArray = [cleaned];
+      if (cleaned) parsedClaims = [{ raw: claimsRaw, cleaned }];
     } else if (typeof claimsRaw === 'object' && claimsRaw !== null) {
-      const cleaned = stripXmlTags(JSON.stringify(claimsRaw));
-      if (cleaned) claimsArray = [cleaned];
+      const rawStr = JSON.stringify(claimsRaw);
+      const cleaned = stripXmlTags(rawStr);
+      if (cleaned) parsedClaims = [{ raw: rawStr, cleaned }];
+    }
+
+    let claimsArray = [];
+    if (onlyIndependentClaims) {
+      const independentItems = parsedClaims.filter(item => isIndependentClaim(item.raw));
+      if (independentItems.length > 0) {
+        claimsArray = independentItems.map(item => item.cleaned);
+      } else {
+        claimsArray = parsedClaims.map(item => item.cleaned);
+      }
+    } else {
+      claimsArray = parsedClaims.map(item => item.cleaned);
     }
 
     if (claimsArray.length === 0) claimsArray = ["N/A"];
@@ -366,6 +392,17 @@ export default function App() {
             <div className="form-field">
               <label>JWT Authorization Token</label>
               <input type="password" value={token} onChange={e => handleSaveToken(e.target.value)} />
+            </div>
+            <div className="form-field" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <label style={{ margin: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <input
+                  type="checkbox"
+                  checked={onlyIndependentClaims}
+                  onChange={e => setOnlyIndependentClaims(e.target.checked)}
+                  style={{ width: 'auto', margin: 0 }}
+                />
+                Filter & Include Only Independent Claims in JSON Output
+              </label>
             </div>
           </div>
         </details>
