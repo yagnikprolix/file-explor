@@ -11,7 +11,7 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [jsonData, setJsonData] = useState({ keyFeatures: [], patents: [] });
-  const [onlyIndependentClaims, setOnlyIndependentClaims] = useState(true);
+  const [claimFilterMode, setClaimFilterMode] = useState('both');
 
   useEffect(() => {
     let storedToken = localStorage.getItem('rwire_auth_token') || localStorage.getItem('token');
@@ -168,13 +168,12 @@ export default function App() {
     }
 
     let claimsArray = [];
-    if (onlyIndependentClaims) {
+    if (claimFilterMode === 'true') {
       const independentItems = parsedClaims.filter(item => isIndependentClaim(item.raw));
-      if (independentItems.length > 0) {
-        claimsArray = independentItems.map(item => item.cleaned);
-      } else {
-        claimsArray = parsedClaims.map(item => item.cleaned);
-      }
+      claimsArray = (independentItems.length > 0 ? independentItems : parsedClaims).map(item => item.cleaned);
+    } else if (claimFilterMode === 'false') {
+      const dependentItems = parsedClaims.filter(item => !isIndependentClaim(item.raw));
+      claimsArray = (dependentItems.length > 0 ? dependentItems : parsedClaims).map(item => item.cleaned);
     } else {
       claimsArray = parsedClaims.map(item => item.cleaned);
     }
@@ -393,16 +392,42 @@ export default function App() {
               <label>JWT Authorization Token</label>
               <input type="password" value={token} onChange={e => handleSaveToken(e.target.value)} />
             </div>
-            <div className="form-field" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <label style={{ margin: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <input
-                  type="checkbox"
-                  checked={onlyIndependentClaims}
-                  onChange={e => setOnlyIndependentClaims(e.target.checked)}
-                  style={{ width: 'auto', margin: 0 }}
-                />
-                Filter & Include Only Independent Claims in JSON Output
+            <div className="form-field" style={{ gridColumn: '1 / -1' }}>
+              <label style={{ fontWeight: 600, color: '#e2e8f0', marginBottom: '0.4rem' }}>
+                Claim Filter Option (isIndependentClaim):
               </label>
+              <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <label style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#cbd5e1', fontSize: '0.875rem' }}>
+                  <input
+                    type="radio"
+                    name="claimFilterMode"
+                    value="true"
+                    checked={claimFilterMode === 'true'}
+                    onChange={e => setClaimFilterMode(e.target.value)}
+                  />
+                  <span><strong>True</strong> (Independent Only)</span>
+                </label>
+                <label style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#cbd5e1', fontSize: '0.875rem' }}>
+                  <input
+                    type="radio"
+                    name="claimFilterMode"
+                    value="false"
+                    checked={claimFilterMode === 'false'}
+                    onChange={e => setClaimFilterMode(e.target.value)}
+                  />
+                  <span><strong>False</strong> (Dependent Only)</span>
+                </label>
+                <label style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#cbd5e1', fontSize: '0.875rem' }}>
+                  <input
+                    type="radio"
+                    name="claimFilterMode"
+                    value="both"
+                    checked={claimFilterMode === 'both'}
+                    onChange={e => setClaimFilterMode(e.target.value)}
+                  />
+                  <span><strong>Both</strong> (All Claims)</span>
+                </label>
+              </div>
             </div>
           </div>
         </details>
